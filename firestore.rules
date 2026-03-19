@@ -1,0 +1,68 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.ownerId;
+    }
+    function isSeller() {
+      return isAuthenticated() && request.auth.uid == resource.data.sellerId;
+    }
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+    function isValidUser(data) {
+      return data.uid is string && data.email is string && isValidEmail(data.email);
+    }
+    function isValidDesign(data) {
+      return data.ownerId is string && data.name is string && data.name.size() > 0 && data.name.size() < 100;
+    }
+    function isValidListing(data) {
+      return data.designId is string && data.sellerId is string && data.price is number && data.price >= 0;
+    }
+
+    function isValidOrder(data) {
+      return data.buyerId is string && data.sellerId is string && data.designId is string && data.price is number && data.status in ["pending", "processing", "shipped", "delivered", "cancelled"];
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isOwner(userId) && isValidUser(request.resource.data);
+    }
+
+    match /designs/{designId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.ownerId == request.auth.uid && isValidDesign(request.resource.data);
+      allow update: if isDocOwner() && isValidDesign(request.resource.data);
+      allow delete: if isDocOwner();
+    }
+
+    match /listings/{listingId} {
+      allow read: if true;
+      allow create: if isAuthenticated() && request.resource.data.sellerId == request.auth.uid && isValidListing(request.resource.data);
+      allow update: if isSeller() && isValidListing(request.resource.data);
+      allow delete: if isSeller();
+    }
+
+    match /orders/{orderId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.buyerId || request.auth.uid == resource.data.sellerId);
+      allow create: if isAuthenticated() && request.resource.data.buyerId == request.auth.uid && isValidOrder(request.resource.data);
+      allow update: if isAuthenticated() && (request.auth.uid == resource.data.sellerId || request.auth.uid == resource.data.buyerId) && isValidOrder(request.resource.data);
+    }
+  }
+}
